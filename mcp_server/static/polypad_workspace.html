@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Polypad Math Workspace</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      font-family: Arial, sans-serif;
+    }
+    
+    #polypad-container {
+      width: 100vw;
+      height: 100vh;
+    }
+    
+    #connection-status {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      background: #4CAF50;
+      color: white;
+      padding: 8px 12px;
+      border-radius: 5px;
+      font-size: 14px;
+      z-index: 1000;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+    }
+    
+    #connection-status.disconnected {
+      background: #f44336;
+    }
+    
+    #connection-status.connecting {
+      background: #ff9800;
+    }
+    
+    #debug-panel {
+      position: fixed;
+      bottom: 10px;
+      left: 10px;
+      background: rgba(0,0,0,0.8);
+      color: white;
+      padding: 10px;
+      border-radius: 5px;
+      font-size: 12px;
+      max-width: 300px;
+      max-height: 200px;
+      overflow-y: auto;
+      z-index: 1000;
+      display: none;
+    }
+    
+    #debug-toggle {
+      position: fixed;
+      bottom: 10px;
+      right: 10px;
+      background: #2196F3;
+      color: white;
+      border: none;
+      padding: 8px 12px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-size: 12px;
+      z-index: 1000;
+    }
+  </style>
+</head>
+<body>
+  <div id="connection-status" class="connecting">Connecting...</div>
+  <div id="polypad-container"></div>
+  <button id="debug-toggle" onclick="toggleDebug()">Debug</button>
+  <div id="debug-panel"></div>
+  
+  <!-- Try to load Polypad from multiple sources -->
+  <script>
+    let polypadLoaded = false;
+    
+    // Try different Polypad embed URLs
+    const polypadSources = [
+      'https://mathigon.org/polypad/embed.js',
+      'https://polypad.org/embed.js',
+      'https://cdn.mathigon.org/polypad/embed.js'
+    ];
+    
+    function loadPolypadScript() {
+      debugLog('Loading real Polypad script...');
+      
+      // Try multiple official Polypad sources
+      const sources = [
+        'https://mathigon.org/polypad/embed.js',
+        'https://www.mathigon.org/polypad/embed.js',
+        'https://polypad.org/embed.js',
+        'https://cdn.mathigon.org/polypad/embed.js'
+      ];
+      
+      let currentIndex = 0;
+      
+      function tryNextSource() {
+        if (currentIndex >= sources.length) {
+          debugLog('All official Polypad sources failed');
+          debugLog('ERROR: Cannot load real Polypad - this POC requires the actual Polypad library');
+          return;
+        }
+        
+        const script = document.createElement('script');
+        script.src = sources[currentIndex];
+        
+        script.onload = () => {
+          debugLog('Polypad loaded successfully from: ' + sources[currentIndex]);
+          polypadLoaded = true;
+          initializeRealPolypad();
+        };
+        
+        script.onerror = () => {
+          debugLog('Failed to load from: ' + sources[currentIndex]);
+          currentIndex++;
+          tryNextSource();
+        };
+        
+        document.head.appendChild(script);
+      }
+      
+      tryNextSource();
+    }
+    
+    function initializeRealPolypad() {
+      try {
+        debugLog('Attempting to initialize real Polypad...');
+        
+        // Check what Polypad objects are available
+        debugLog('Available Polypad objects: ' + Object.keys(window).filter(key => key.toLowerCase().includes('polypad')));
+        
+        if (typeof window.Polypad === 'function') {
+          debugLog('Found Polypad constructor function');
+          polypad = new window.Polypad('#polypad-container', {
+            toolbar: true,
+            settings: true,
+            sidebar: true
+          });
+          window.polypad = polypad;
+          debugLog('Real Polypad initialized successfully with full UI');
+          
+        } else if (window.polypad && typeof window.polypad.init === 'function') {
+          debugLog('Found polypad object with init method');
+          window.polypad.init('#polypad-container');
+          polypad = window.polypad;
+          debugLog('Real Polypad initialized via init method');
+          
+        } else if (window.polypad) {
+          debugLog('Found polypad object, using directly');
+          polypad = window.polypad;
+          debugLog('Using existing polypad object');
+          
+        } else {
+          throw new Error('Polypad constructor or object not found in global scope');
+        }
+        
+        // Test if polypad has required methods
+        if (polypad && typeof polypad.addTile === 'function') {
+          debugLog('Polypad API confirmed - addTile method available');
+        } else {
+          debugLog('WARNING: Polypad loaded but addTile method not found');
+        }
+        
+      } catch (error) {
+        debugLog('Real Polypad initialization failed: ' + error.message);
+        debugLog('ERROR: This POC requires the actual Polypad library to function properly');
+      }
+    }
+    
+    
+    function initializeFallback() {
+      // Create a minimal Polypad-like interface for testing
+      debugLog('Initializing fallback Polypad interface');
+      
+      window.Polypad = class {
+        constructor(container, options = {}) {
+          this.container = document.querySelector(container);
+          this.tiles = [];
+          this.options = options;
+          this.setupFallbackUI();
+        }
+        
+        setupFallbackUI() {
+          this.container.innerHTML = 
+            '<div style="padding: 20px; text-align: center; background: #f5f5f5; height: 100%;">' +
+            '<h2>Polypad Test Mode</h2>' +
+            '<p>Using fallback interface for testing MCP commands.</p>' +
+            '<div id="fallback-tiles" style="margin-top: 20px; text-align: left; max-height: 400px; overflow-y: auto; background: white; padding: 10px; border-radius: 5px;"></div>' +
+            '</div>';
+          this.tilesContainer = this.container.querySelector('#fallback-tiles');
+        }
+        
+        addTile(type, properties) {
+          const tile = {
+            id: 'tile_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9),
+            type: type,
+            posn: { x: properties.x || 0, y: properties.y || 0 },
+            data: properties,
+            ...properties
+          };
+          
+          this.tiles.push(tile);
+          this.renderTile(tile);
+          debugLog('Added tile: ' + type + ' with value: ' + (properties.value || properties.text || 'N/A'));
+          return tile;
+        }
+        
+        renderTile(tile) {
+          const div = document.createElement('div');
+          div.style.cssText = 'margin: 5px 0; padding: 8px; background: #e3f2fd; border-left: 4px solid #2196f3; font-family: monospace; font-size: 14px;';
+          
+          let content = '<strong>' + tile.type + '</strong> ';
+          if (tile.value !== undefined) content += 'value: ' + tile.value + ' ';
+          if (tile.text !== undefined) content += 'text: "' + tile.text + '" ';
+          if (tile.expression !== undefined) content += 'expr: "' + tile.expression + '" ';
+          content += 'at (' + tile.posn.x + ', ' + tile.posn.y + ')';
+          
+          div.innerHTML = content;
+          this.tilesContainer.appendChild(div);
+        }
+        
+        clear() {
+          this.tiles = [];
+          if (this.tilesContainer) {
+            this.tilesContainer.innerHTML = '<p><em>Workspace cleared</em></p>';
+          }
+          debugLog('Workspace cleared');
+        }
+        
+        on(event, callback) {
+          debugLog('Event listener added: ' + event);
+        }
+      };
+      
+      polypadLoaded = true;
+      initializePolypad();
+    }
+  </script>
+  
+  <script>
+    // Global variables
+    let polypad;
+    let ws;
+    const statusDiv = document.getElementById('connection-status');
+    const debugPanel = document.getElementById('debug-panel');
+    
+    // Debug logging
+    function debugLog(message) {
+      console.log(message);
+      const timestamp = new Date().toLocaleTimeString();
+      debugPanel.innerHTML += '[' + timestamp + '] ' + message + '<br>';
+      debugPanel.scrollTop = debugPanel.scrollHeight;
+    }
+    
+    function toggleDebug() {
+      debugPanel.style.display = debugPanel.style.display === 'none' ? 'block' : 'none';
+    }
+    
+    // This function is no longer needed with iframe approach
+    function initializePolypad() {
+      debugLog('Using iframe-based Polypad - no direct initialization needed');
+    }
+    
+    // WebSocket connection management
+    function connect() {
+      try {
+        ws = new WebSocket('ws://localhost:8765');
+        
+        ws.onopen = () => {
+          statusDiv.textContent = 'Connected';
+          statusDiv.className = '';
+          debugLog('WebSocket connected successfully');
+          
+          // Send connection handshake
+          ws.send(JSON.stringify({
+            type: 'connect',
+            timestamp: new Date().toISOString(),
+            userAgent: navigator.userAgent
+          }));
+        };
+        
+        ws.onmessage = async (event) => {
+          try {
+            const message = JSON.parse(event.data);
+            debugLog('Received: ' + message.type);
+            
+            if (message.type === 'connected') {
+              debugLog('Connection ID: ' + message.connection_id);
+            } else if (message.type === 'command') {
+              debugLog('Processing command: ' + message.command);
+              const result = await handleCommand(message);
+              debugLog('Command result: ' + JSON.stringify(result));
+              
+              // Send response back to server
+              ws.send(JSON.stringify({
+                message_id: message.message_id,
+                type: 'response',
+                status: 'success',
+                payload: result
+              }));
+            }
+          } catch (error) {
+            debugLog('Message handling error: ' + error.message);
+          }
+        };
+        
+        ws.onclose = () => {
+          statusDiv.textContent = 'Disconnected';
+          statusDiv.className = 'disconnected';
+          debugLog('WebSocket disconnected, attempting reconnect...');
+          setTimeout(connect, 2000); // Auto-reconnect
+        };
+        
+        ws.onerror = (error) => {
+          debugLog('WebSocket error: ' + error);
+          statusDiv.textContent = 'Connection Error';
+          statusDiv.className = 'disconnected';
+        };
+        
+      } catch (error) {
+        debugLog('Connection error: ' + error.message);
+        setTimeout(connect, 2000);
+      }
+    }
+    
+    // Command handling
+    async function handleCommand(message) {
+      debugLog('Handling command: ' + message.command);
+      
+      try {
+        switch (message.command) {
+          case 'load_workspace':
+            return await loadWorkspace(message.payload);
+          
+          case 'create_objects':
+            return await createObjects(message.payload);
+          
+          case 'read_workspace':
+            return await readWorkspace();
+          
+          case 'clear_workspace':
+            return await clearWorkspace();
+          
+          default:
+            throw new Error('Unknown command: ' + message.command);
+        }
+      } catch (error) {
+        debugLog('Command error: ' + error.message);
+        throw error;
+      }
+    }
+    
+    // Workspace operations
+    async function loadWorkspace(payload) {
+      debugLog('Loading workspace with ' + (payload.tiles ? payload.tiles.length : 0) + ' tiles');
+      
+      // Clear existing workspace
+      if (polypad && polypad.clear) {
+        polypad.clear();
+      }
+      
+      const created = [];
+      
+      if (payload.tiles && Array.isArray(payload.tiles)) {
+        payload.tiles.forEach((tileData, index) => {
+          try {
+            const tile = polypad.addTile(tileData.type, tileData.properties);
+            created.push({
+              index: index,
+              id: tile.id,
+              type: tileData.type,
+              position: tile.posn
+            });
+            debugLog('Created tile: ' + tileData.type);
+          } catch (error) {
+            debugLog('Error creating tile ' + index + ': ' + error.message);
+          }
+        });
+      }
+      
+      return {
+        loaded: true,
+        tiles_created: created.length,
+        tiles: created
+      };
+    }
+    
+    async function createObjects(payload) {
+      const created = [];
+      
+      if (payload.objects && Array.isArray(payload.objects)) {
+        payload.objects.forEach((objData, index) => {
+          try {
+            const tile = polypad.addTile(objData.type, objData.properties);
+            created.push({
+              index: index,
+              id: tile.id,
+              type: objData.type,
+              position: tile.posn
+            });
+          } catch (error) {
+            debugLog('Error creating object ' + index + ': ' + error.message);
+          }
+        });
+      }
+      
+      return { created: created };
+    }
+    
+    async function readWorkspace() {
+      if (!polypad || !polypad.tiles) {
+        return { tiles: [] };
+      }
+      
+      const tiles = polypad.tiles.map(tile => ({
+        id: tile.id,
+        type: tile.type,
+        position: { x: tile.posn.x, y: tile.posn.y },
+        data: tile.data || {},
+        properties: {
+          // Extract common properties
+          ...(tile.value !== undefined && { value: tile.value }),
+          ...(tile.text !== undefined && { text: tile.text }),
+          ...(tile.expression !== undefined && { expression: tile.expression })
+        }
+      }));
+      
+      debugLog('Read workspace: ' + tiles.length + ' tiles');
+      return { tiles: tiles };
+    }
+    
+    async function clearWorkspace() {
+      if (polypad && polypad.clear) {
+        polypad.clear();
+        debugLog('Workspace cleared');
+      }
+      return { cleared: true };
+    }
+    
+    // Initialize everything when page loads
+    window.addEventListener('load', () => {
+      debugLog('Page loaded, starting initialization...');
+      loadPolypadScript();
+      debugLog('Attempting WebSocket connection...');
+      connect();
+    });
+    
+    // Handle page visibility changes
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && (!ws || ws.readyState !== WebSocket.OPEN)) {
+        debugLog('Page became visible, reconnecting...');
+        connect();
+      }
+    });
+  </script>
+</body>
+</html>
